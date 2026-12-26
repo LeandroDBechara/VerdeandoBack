@@ -232,10 +232,7 @@ export class AuthService {
       });
 
       const message = 'Email enviado';
-      return {
-        message,
-        accessToken,
-      };
+      return { message };
 
     } catch (error) {
       if (error instanceof CustomError) {

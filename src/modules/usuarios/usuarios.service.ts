@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Role } from '@prisma/client';
 import CustomError from 'src/common/utils/custom.error';
 import { SupabaseService } from '../supabase/supabase.service';
+import { RefreshableUser } from '../auth/strategies/jwt-refresh.strategy';
 import { createTokens } from 'src/common/utils/encryption';
 
 @Injectable()
@@ -146,8 +147,16 @@ export class UsuariosService {
     }
   }
 
-  async findOne(id: string, authorizationHeader?: string) {
+  async findOne(id: string, requester: RefreshableUser) {
     try {
+      const expMs = requester.exp ? requester.exp * 1000 : undefined;
+      const isExpired = expMs !== undefined && Date.now() >= expMs;
+      const isOwner = requester.userId === id;
+      // Un token vencido solo sirve para renovar la sesión propia
+      const isAdmin = requester.role === Role.ADMIN && !isExpired;
+      if (!isOwner && !isAdmin) {
+        throw new CustomError('No tienes permiso para ver este usuario', HttpStatus.FORBIDDEN);
+      }
       const user = await this.prisma.usuario.findUnique({
         where: { id, isDeleted: false },
         include: { colaborador: true },
@@ -155,29 +164,26 @@ export class UsuariosService {
       if (!user) {
         throw new Error('Usuario no encontrado');
       }
-      // Verificar expiración del token y refrescar si corresponde
-      let newAccessToken: { accessToken: string } | undefined;
-      try {
-        const token = authorizationHeader?.startsWith('Bearer ')
-          ? authorizationHeader.split(' ')[1]
-          : undefined;
-        if (token) {
-          const decoded: any = this.jwtService.decode(token);
-          const expMs = decoded?.exp ? decoded.exp * 1000 : undefined;
-          const isExpired = expMs ? Date.now() >= expMs : false;
-          // También podemos refrescar si está por expirar en menos de 5 minutos
-          const isNearExpiry = expMs ? expMs - Date.now() < 5 * 60 * 1000 : false;
-          if (isExpired || isNearExpiry) {
-          const payload = { id: user.id, email: user.email, role: user.rol };
-              newAccessToken = await createTokens(payload, this.jwtService);
-          }
-        }
-      } catch (err) {
-        // Si falla la decodificación/verificación, no bloquear la respuesta del usuario
+      // Renovar el token del propio usuario si venció o vence en menos de 5 minutos
+      const isExpiring = expMs !== undefined && expMs - Date.now() < 5 * 60 * 1000;
+      if (isOwner && isExpiring) {
+        const payload = { id: user.id, email: user.email, role: user.rol };
+        const { accessToken } = await createTokens(payload, this.jwtService);
+        return { user, token: accessToken };
       }
-      return newAccessToken ? { user, token: newAccessToken } : { user };
+      return { user };
     } catch (error) {
       throw new CustomError(error.message || 'Error al obtener el usuario', error.status || HttpStatus.BAD_REQUEST);
+    }
+  }
+
+  assertCanUpdate(id: string, updateUsuarioDto: UpdateUsuarioDto, requester: { userId: string; role: string }) {
+    if (requester.role === Role.ADMIN) return;
+    if (requester.userId !== id) {
+      throw new CustomError('No tienes permiso para modificar este usuario', HttpStatus.FORBIDDEN);
+    }
+    if (updateUsuarioDto.rol !== undefined) {
+      throw new CustomError('No tienes permiso para cambiar el rol', HttpStatus.FORBIDDEN);
     }
   }
 

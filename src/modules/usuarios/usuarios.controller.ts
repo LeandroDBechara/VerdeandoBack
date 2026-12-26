@@ -1,4 +1,4 @@
-import {Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, UseInterceptors, UploadedFile, Headers} from '@nestjs/common';
+import {Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, UseInterceptors, UploadedFile, Request} from '@nestjs/common';
 import { UsuariosService } from './usuarios.service';
 import {
   CreateColaboradorDto,
@@ -10,6 +10,7 @@ import {
 } from './dto/create-usuario.dto';
 import { ApiBearerAuth, ApiBody, ApiTags, ApiConsumes } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
+import { JwtRefreshGuard } from '../auth/guards/jwt-refresh.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ApiCustomOperation } from 'src/common/decorators/swagger.decorator';
 import { Roles } from 'src/common/decorators/roles.decorators';
@@ -89,8 +90,10 @@ export class UsuariosController {
     responseDescription: 'Usuario obtenido correctamente',
   })
   @Get(':id')
-  findOne(@Param('id') id: string, @Headers('authorization') authorization?: string) {
-    return this.usuariosService.findOne(id, authorization);
+  @UseGuards(JwtRefreshGuard)
+  @ApiBearerAuth('access-token')
+  findOne(@Param('id') id: string, @Request() req) {
+    return this.usuariosService.findOne(id, req.user);
   }
 
   @ApiCustomOperation({
@@ -155,7 +158,8 @@ export class UsuariosController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth('access-token')
   @Roles(RoleEnum.ADMIN, RoleEnum.COLABORADOR, RoleEnum.USUARIO)
-  async update(@Param('id') id: string, @Body() updateUsuarioDto: UpdateUsuarioDto, @UploadedFile() fotoPerfil?: Express.Multer.File) {
+  async update(@Param('id') id: string, @Body() updateUsuarioDto: UpdateUsuarioDto, @Request() req, @UploadedFile() fotoPerfil?: Express.Multer.File) {
+    this.usuariosService.assertCanUpdate(id, updateUsuarioDto, req.user);
     if (fotoPerfil) {
       const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
       const fileExt = extname(fotoPerfil.originalname);
